@@ -1621,3 +1621,36 @@ fn ui() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/ui/*.rs");
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn root_dropped_before_heap() {
+    struct Value(Rc<Cell<bool>>);
+
+    impl Drop for Value {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    // The root does not need to implement `Collect`, so its `Drop` impl may read its pointers.
+    struct TestRoot<'gc> {
+        value: Gc<'gc, Value>,
+    }
+
+    impl<'gc> Drop for TestRoot<'gc> {
+        fn drop(&mut self) {
+            assert!(
+                !self.value.0.get(),
+                "heap freed before the root was dropped"
+            );
+        }
+    }
+
+    let dropped = Rc::new(Cell::new(false));
+    let arena = Arena::<Rootable![TestRoot<'_>]>::new(|mc| TestRoot {
+        value: Gc::new_static(mc, Value(dropped.clone())),
+    });
+    drop(arena);
+    assert!(dropped.get());
+}
